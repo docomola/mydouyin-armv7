@@ -1,0 +1,74 @@
+name: Build MyDouyin arm/v7 (32-bit ARM) images
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/build-armv7.yml"
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    name: ${{ matrix.name }} (linux/arm/v7)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: web
+            image: mydouyin-web
+            dockerfile: Dockerfile.web
+          - name: companion
+            image: mydouyin-companion
+            dockerfile: Dockerfile.armv7-companion
+    steps:
+      - name: Checkout upstream MyDouyin source
+        uses: actions/checkout@v4
+        with:
+          repository: margbug01/MyDouyin
+          ref: main
+          path: src
+
+      - name: Prepare companion Dockerfile for arm/v7
+        if: matrix.name == 'companion'
+        run: |
+          set -euo pipefail
+          # Upstream companion runtime uses eclipse-temurin:21-jre-jammy, which has
+          # no arm/v7 variant. Swap it to debian:bookworm-slim (has arm/v7) and install
+          # an armhf JRE from Debian. Builder stage is pure Go (CGO_ENABLED=0), unchanged.
+          sed \
+            -e 's|^ARG RUNTIME_IMAGE=eclipse-temurin:21-jre-jammy$|ARG RUNTIME_IMAGE=debian:bookworm-slim|' \
+            -e 's|ca-certificates curl tzdata|ca-certificates curl tzdata openjdk-17-jre-headless|' \
+            src/Dockerfile > src/Dockerfile.armv7-companion
+          grep -q 'ARG RUNTIME_IMAGE=debian:bookworm-slim' src/Dockerfile.armv7-companion
+          grep -q 'openjdk-17-jre-headless' src/Dockerfile.armv7-companion
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push ${{ matrix.name }}
+        uses: docker/build-push-action@v6
+        with:
+          context: src
+          file: src/${{ matrix.dockerfile }}
+          platforms: linux/arm/v7
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}:armv7
+            ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}:latest
+          cache-from: type=gha,scope=armv7-${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=armv7-${{ matrix.name }}
