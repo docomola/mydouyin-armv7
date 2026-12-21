@@ -46,6 +46,12 @@ jobs:
             src/Dockerfile > src/Dockerfile.armv7-companion
           grep -q 'ARG RUNTIME_IMAGE=debian:bookworm-slim' src/Dockerfile.armv7-companion
           grep -q 'openjdk-17-jre-headless' src/Dockerfile.armv7-companion
+          # The linux/arm companion binary is linked against the legacy armel loader
+          # path /lib/ld-linux.so.3, while the armhf runtime only ships
+          # /lib/ld-linux-armhf.so.3 (exec would fail with ENOENT). Add a compat
+          # symlink in the runtime stage (before USER 10001, so still root).
+          sed -i '/^FROM \${RUNTIME_IMAGE}$/a RUN ln -sf /lib/ld-linux-armhf.so.3 /lib/ld-linux.so.3' src/Dockerfile.armv7-companion
+          grep -q 'ln -sf /lib/ld-linux-armhf.so.3 /lib/ld-linux.so.3' src/Dockerfile.armv7-companion
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
